@@ -74,66 +74,58 @@ add_hook('AdminAreaClientSummaryPage', 1, function ($vars) {
         ->get();
 
     $output = '
-    <div class="panel panel-default" id="ip-history-widget-wrapper" style="margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
-        <div class="panel-heading" style="background-color: #f8f9fa; border-bottom: 1px solid #e9ecef; display: flex; justify-content: space-between; align-items: center; padding: 10px 15px;">
-            <h3 class="panel-title" style="margin: 0; font-size: 14px; font-weight: 600; color: #333;"><i class="fas fa-list fa-fw"></i> IP History</h3>
-        </div>
-        <div class="panel-body" style="padding: 15px;">
-            <input class="form-control" type="search" placeholder="Search IP History..." aria-label="Search" id="searchIpHistory" style="margin-bottom: 15px; border-radius: 4px;">
-            <div class="table-responsive" style="max-height: 200px; overflow-y: auto; border: 1px solid #eee; border-radius: 4px;">
-                <table class="table table-striped table-hover table-condensed" style="margin-bottom: 0;">
-                    <thead>
-                        <tr>
-                            <th style="cursor: pointer; background: #fff; position: sticky; top: 0; box-shadow: 0 2px 2px -1px rgba(0, 0, 0, 0.1);" class="sortable-header">Date <i class="fas fa-sort text-muted pull-right"></i></th>
-                            <th style="cursor: pointer; background: #fff; position: sticky; top: 0; box-shadow: 0 2px 2px -1px rgba(0, 0, 0, 0.1);" class="sortable-header">IP Address <i class="fas fa-sort text-muted pull-right"></i></th>
-                        </tr>
-                    </thead>
-                    <tbody id="ipHistoryTableBody">';
+    <div class="clientssummarybox" id="ip-history-widget-wrapper">
+        <div class="title">IP History</div>
+        <input class="form-control input-sm bottom-margin-5" type="search" placeholder="Search IP History..." aria-label="Search" id="searchIpHistory">
+        <div class="table-responsive" style="max-height: 200px; overflow-y: auto;">
+            <table class="table table-striped table-hover table-condensed" style="margin-bottom: 0; font-size: 11px;">
+                <thead>
+                    <tr>
+                        <th style="cursor: pointer; background: #fff; position: sticky; top: 0;" class="sortable-header">Date <i class="fas fa-sort text-muted pull-right"></i></th>
+                        <th style="cursor: pointer; background: #fff; position: sticky; top: 0;" class="sortable-header">IP Address <i class="fas fa-sort text-muted pull-right"></i></th>
+                    </tr>
+                </thead>
+                <tbody id="ipHistoryTableBody">';
 
     if (count($ipTable) > 0) {
         foreach ($ipTable as $row) {
             $formattedDate = date("Y-m-d H:i:s", strtotime($row->login_datetime));
             $output .= '<tr>
                 <td style="white-space: nowrap;">' . htmlspecialchars($formattedDate) . '</td>
-                <td><span class="label label-info" style="font-size: 11px;">' . htmlspecialchars($row->ip) . '</span></td>
+                <td style="white-space: nowrap;">' . htmlspecialchars($row->ip) . '</td>
             </tr>';
         }
     } else {
-        $output .= '<tr><td colspan="2" class="text-center text-muted" style="padding: 20px;">No IP history found.</td></tr>';
+        $output .= '<tr><td colspan="2" class="text-center text-muted">No IP history found.</td></tr>';
     }
 
     $output .= '
-                    </tbody>
-                </table>
-            </div>
+                </tbody>
+            </table>
         </div>
     </div>';
 
     $script = '<script>
     jQuery(document).ready(function($) {
-        // Widget Layout Placement 
+        // Widget Layout Placement
         var widget = $("#ip-history-widget-wrapper");
-        
-        // Priority targets: Lara Theme panels -> Standard layout columns -> Ultimate fallback wrapper
-        var laraTarget = $(".client-summary-panels, .row.client-summary, .panel-client-summary");
-        var clientContainerBottomLeft = $("#clientsummarycontainer .row .col-lg-3, #clientsummarycontainer .row .col-md-3").last();
-        var standardClientProfilePanel = $(".client-profile-panels, .client-summary-widgets");
 
-        if (laraTarget.length > 0) {
-            laraTarget.first().append(widget);
-        } else if (standardClientProfilePanel.length > 0) {
-            var parentTarget = standardClientProfilePanel.parent();
-            if(parentTarget && parentTarget.length > 0) {
-                parentTarget.append(widget);
-            } else {
-                standardClientProfilePanel.append(widget);
+        // Drop the box into whichever summary column is currently shortest so it
+        // sits alongside the native boxes instead of spanning the page bottom.
+        var columns = $(".clientssummarybox").not(widget).parent();
+        var target = null, shortest = null;
+        columns.each(function () {
+            var height = $(this).outerHeight();
+            if (shortest === null || height < shortest) {
+                shortest = height;
+                target = $(this);
             }
-        } else if (clientContainerBottomLeft.length > 0) {
-            clientContainerBottomLeft.append(widget);
-        } else {
-            // Ultimate fallback cleanly drops it at the bottom
-            $("#clientsummarycontainer").append(widget);
+        });
+
+        if (target && target.length > 0) {
+            target.append(widget);
         }
+        // Otherwise leave the box where WHMCS rendered it.
 
         // Live Search Filter
         $("#searchIpHistory").on("keyup", function() {
