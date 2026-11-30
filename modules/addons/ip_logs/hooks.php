@@ -5,7 +5,6 @@ use WHMCS\Database\Capsule;
 if (!defined('WHMCS'))
 	die('You cannot access this file directly.');
 
-define("MODULENAME", 'ip_logs');
 
 // Inserts User ID, Last IP Address and Last Login Datetime to mod_ip_logs. Executes on user login.
 add_hook('UserLogin', 1, function ($vars) {
@@ -49,13 +48,36 @@ add_hook('UserLogin', 1, function ($vars) {
 
 // Delete IP logs safely when deleting a User (WHMCS 8+)
 add_hook('UserDelete', 1, function($vars) {
-    if (!isset($vars['user'])) return;
+    // Accept the user object/array or a plain ID, whichever WHMCS passes.
+    $userid = 0;
+    if (isset($vars['user'])) {
+        $userid = is_object($vars['user']) ? $vars['user']->id : ($vars['user']['id'] ?? 0);
+    } elseif (isset($vars['userid'])) {
+        $userid = $vars['userid'];
+    } elseif (isset($vars['user_id'])) {
+        $userid = $vars['user_id'];
+    }
+    $userid = (int) $userid;
+    if ($userid <= 0) return;
 
-    $userid = is_object($vars['user']) ? $vars['user']->id : $vars['user']['id'];
     try {
         Capsule::table('mod_ip_logs')->where('user_id', '=', $userid)->delete();
     } catch (Exception $e) {
         logActivity("Client IP Logs Addon Error (UserDelete): " . $e->getMessage());
+    }
+});
+
+// Purge IP logs of users that no longer exist (deleted while the module was
+// inactive, or if UserDelete did not fire), so IP history is not kept forever.
+add_hook('DailyCronJob', 1, function ($vars) {
+    try {
+        Capsule::table('mod_ip_logs')
+            ->whereNotIn('user_id', function ($query) {
+                $query->select('id')->from('tblusers');
+            })
+            ->delete();
+    } catch (Exception $e) {
+        logActivity("Client IP Logs Addon Error (DailyCronJob): " . $e->getMessage());
     }
 });
 
@@ -64,16 +86,12 @@ add_hook('AdminAreaClientSummaryPage', 1, function ($vars) {
     $userId = $vars['userid'];
 
     // Discover the Users associated with this Client (WHMCS 8+)
-    $authUsers = [$userId]; // default to backwards compatibility
-    if (Capsule::schema()->hasTable('tblusers_clients')) {
-        $foundUsers = Capsule::table('tblusers_clients')
-            ->where('client_id', $userId)
-            ->pluck('auth_user_id')
-            ->toArray();
-        if (!empty($foundUsers)) {
-            $authUsers = array_merge($authUsers, $foundUsers);
-        }
-    }
+    // Client IDs and user IDs are separate sequences, so only include users
+    // actually linked to this client (never the client ID itself).
+    $authUsers = Capsule::table('tblusers_clients')
+        ->where('client_id', $userId)
+        ->pluck('auth_user_id')
+        ->toArray();
 
     $ipTable = Capsule::table('mod_ip_logs')
         ->select('ip', 'login_datetime')
