@@ -18,12 +18,20 @@ add_hook('UserLogin', 1, function ($vars) {
     $ip = is_object($vars['user']) ? $vars['user']->last_ip : ($vars['user']['last_ip'] ?? null);
     $datetime = is_object($vars['user']) ? $vars['user']->last_login : ($vars['user']['last_login'] ?? null);
 
-    // Ultimate fallback for proxy resolution if the object properties happen to be empty
+    // Fallback if the object properties happen to be empty. Use WHMCS's own IP
+    // resolution (which honours the Trusted Proxies setting) rather than raw
+    // CF-Connecting-IP / X-Forwarded-For headers, which any client can forge.
     if (empty($ip)) {
-        $ip = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-        // If X_FORWARDED_FOR has multiple IPs, grab the first one (the original client)
-        $ipList = explode(',', $ip);
-        $ip = trim($ipList[0]);
+        if (class_exists('\\WHMCS\\Utility\\Environment\\CurrentRequest')) {
+            $ip = \WHMCS\Utility\Environment\CurrentRequest::getIP();
+        }
+        if (empty($ip)) {
+            $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+        }
+    }
+
+    if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+        $ip = '0.0.0.0';
     }
     
     if (empty($datetime)) {
