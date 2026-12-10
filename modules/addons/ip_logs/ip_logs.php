@@ -14,9 +14,17 @@ function ip_logs_config()
         // Default language
         'language' => 'english',
         // Version number
-        'version' => '1.0',
+        'version' => '1.1',
         // Variables
-        'fields' => []
+        'fields' => [
+            'retention_months' => [
+                'FriendlyName' => 'Keep IP history (months)',
+                'Type' => 'text',
+                'Size' => '5',
+                'Default' => '12',
+                'Description' => 'Login IPs older than this are deleted by the daily cron. 0 keeps everything.',
+            ],
+        ]
     ];
 }
 
@@ -24,7 +32,10 @@ function ip_logs_activate()
 {
     // Create custom tables and schema
     try {
-        // Create database table
+        // History survives deactivation, so only create the table the first time.
+        if (Capsule::schema()->hasTable('mod_ip_logs')) {
+            return ['status' => 'success', 'description' => 'mod_ip_logs already exists; existing IP history kept.'];
+        }
         Capsule::schema()
             ->create(
                 'mod_ip_logs',
@@ -51,20 +62,11 @@ function ip_logs_activate()
 
 function ip_logs_deactivate()
 {
-    // Undo any database and schema modifications
-    try {
-        Capsule::schema()
-            ->dropIfExists('mod_ip_logs');
-
-        return [
-            // Text displayed when disabling the module
-            'status' => 'success',
-            'description' => 'mod_ip_logs has been deactivated',
-        ];
-    } catch (\Exception $e) {
-        return [
-            "status" => "error",
-            "description" => "Unable to drop mod_ip_logs: {$e->getMessage()}",
-        ];
-    }
+    // Keep mod_ip_logs: login IP history is evidence (abuse, fraud, access disputes) and
+    // must not vanish because the module was switched off. Drop the table by hand if
+    // the history really has to go.
+    return [
+        'status' => 'success',
+        'description' => 'Client IP Logs deactivated. Existing IP history (mod_ip_logs) was kept.',
+    ];
 }

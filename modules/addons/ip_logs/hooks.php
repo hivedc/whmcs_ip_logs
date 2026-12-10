@@ -68,7 +68,8 @@ add_hook('UserDelete', 1, function($vars) {
 });
 
 // Purge IP logs of users that no longer exist (deleted while the module was
-// inactive, or if UserDelete did not fire), so IP history is not kept forever.
+// inactive, or if UserDelete did not fire), and entries older than the retention
+// period ("Keep IP history (months)", default 12), so IP history is not kept forever.
 add_hook('DailyCronJob', 1, function ($vars) {
     try {
         Capsule::table('mod_ip_logs')
@@ -76,6 +77,18 @@ add_hook('DailyCronJob', 1, function ($vars) {
                 $query->select('id')->from('tblusers');
             })
             ->delete();
+
+        $months = Capsule::table('tbladdonmodules')->where('module', 'ip_logs')
+            ->where('setting', 'retention_months')->value('value');
+        $months = ($months === null || trim($months) === '') ? 12 : (int) $months;
+        if ($months > 0) {
+            $purged = Capsule::table('mod_ip_logs')
+                ->where('login_datetime', '<', date('Y-m-d H:i:s', strtotime("-{$months} months")))
+                ->delete();
+            if ($purged) {
+                logActivity("Client IP Logs: purged {$purged} login IP record(s) older than {$months} months");
+            }
+        }
     } catch (Exception $e) {
         logActivity("Client IP Logs Addon Error (DailyCronJob): " . $e->getMessage());
     }
@@ -83,21 +96,30 @@ add_hook('DailyCronJob', 1, function ($vars) {
 
 // Display user ip history for the client on clientssummary
 add_hook('AdminAreaClientSummaryPage', 1, function ($vars) {
-    $userId = $vars['userid'];
+    $userId = (int) ($vars['userid'] ?? 0);
 
-    // Discover the Users associated with this Client (WHMCS 8+)
-    // Client IDs and user IDs are separate sequences, so only include users
-    // actually linked to this client (never the client ID itself).
-    $authUsers = Capsule::table('tblusers_clients')
-        ->where('client_id', $userId)
-        ->pluck('auth_user_id')
-        ->toArray();
+    // Never break the client summary page over this widget (e.g. table missing).
+    try {
+        // Discover the Users associated with this Client (WHMCS 8+)
+        // Client IDs and user IDs are separate sequences, so only include users
+        // actually linked to this client (never the client ID itself).
+        $authUsers = Capsule::table('tblusers_clients')
+            ->where('client_id', $userId)
+            ->pluck('auth_user_id')
+            ->toArray();
 
-    $ipTable = Capsule::table('mod_ip_logs')
-        ->select('ip', 'login_datetime')
-        ->whereIn('user_id', array_unique($authUsers))
-        ->orderBy('login_datetime', 'desc')
-        ->get();
+        // Latest 200 logins, with the user who logged in.
+        $ipTable = Capsule::table('mod_ip_logs as l')
+            ->leftJoin('tblusers as u', 'u.id', '=', 'l.user_id')
+            ->select('l.ip', 'l.login_datetime', 'u.email')
+            ->whereIn('l.user_id', array_unique($authUsers))
+            ->orderBy('l.login_datetime', 'desc')
+            ->limit(200)
+            ->get();
+    } catch (\Throwable $e) {
+        logActivity('Client IP Logs Addon Error (client summary): ' . $e->getMessage());
+        return '';
+    }
 
     $output = '
     <div class="clientssummarybox" id="ip-history-widget-wrapper">
@@ -109,6 +131,7 @@ add_hook('AdminAreaClientSummaryPage', 1, function ($vars) {
                     <tr>
                         <th style="cursor: pointer; background: #fff; position: sticky; top: 0;" class="sortable-header">Date <i class="fas fa-sort text-muted pull-right"></i></th>
                         <th style="cursor: pointer; background: #fff; position: sticky; top: 0;" class="sortable-header">IP Address <i class="fas fa-sort text-muted pull-right"></i></th>
+                        <th style="cursor: pointer; background: #fff; position: sticky; top: 0;" class="sortable-header">User <i class="fas fa-sort text-muted pull-right"></i></th>
                     </tr>
                 </thead>
                 <tbody id="ipHistoryTableBody">';
@@ -119,10 +142,11 @@ add_hook('AdminAreaClientSummaryPage', 1, function ($vars) {
             $output .= '<tr>
                 <td style="white-space: nowrap;">' . htmlspecialchars($formattedDate) . '</td>
                 <td style="white-space: nowrap;">' . htmlspecialchars($row->ip) . '</td>
+                <td style="white-space: nowrap;">' . htmlspecialchars((string) ($row->email ?? '(deleted user)')) . '</td>
             </tr>';
         }
     } else {
-        $output .= '<tr><td colspan="2" class="text-center text-muted">No IP history found.</td></tr>';
+        $output .= '<tr><td colspan="3" class="text-center text-muted">No IP history found.</td></tr>';
     }
 
     $output .= '
